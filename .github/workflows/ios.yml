@@ -1,0 +1,100 @@
+name: iPhone app
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      simulator:
+        description: Also open the app in the iPhone simulator and take pictures
+        type: boolean
+        default: true
+      mac:
+        description: GitHub's Mac to use, such as macos-26 or macos-26-intel. Try another when one is not available.
+        type: string
+        default: macos-26
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.50.4
+  BUNDLE_ID: com.colorqr4u.app
+  # Test builds use pretend purchases.
+  DEFINES: --dart-define=SIMULATED_SHOP=true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+      # Also compiles the C and C++ code of mldsa_native and flutter_zxing for Linux.
+      - run: flutter test
+
+  build:
+    runs-on: ${{ inputs.mac || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+      - run: xcodebuild -version
+      - name: Build the app, unsigned
+        run: flutter build ios --release --no-codesign $DEFINES
+      - name: Look inside the app
+        run: python3 tool/inspect_app.py build/ios/iphoneos/Runner.app
+      - name: Package for installing
+        run: |
+          mkdir -p out/Payload
+          cp -R build/ios/iphoneos/Runner.app out/Payload/
+          (cd out && zip -qry ColorQR4u-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ColorQR4u-unsigned
+          path: out/ColorQR4u-unsigned.ipa
+      # The simulator has no camera, so this shows only that the app starts and what it looks like.
+      - name: Open the app in the iPhone simulator
+        if: github.event_name == 'pull_request' || inputs.simulator
+        run: |
+          flutter build ios --simulator --debug $DEFINES
+          # The largest iPhone has the picture size that the App Store asks for.
+          device=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for r in sorted(d) if 'iOS' in r for x in d[r] if 'Pro Max' in x['name']][-1])")
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
+          mkdir -p out/pictures
+          for look in light dark; do
+            xcrun simctl ui "$device" appearance "$look"
+            xcrun simctl launch --terminate-running-process "$device" "$BUNDLE_ID"
+            sleep 20
+            # Fails if the app closed by itself after opening.
+            xcrun simctl spawn "$device" launchctl list | grep "$BUNDLE_ID"
+            xcrun simctl io "$device" screenshot "out/pictures/start-$look.png"
+          done
+          xcrun simctl ui "$device" appearance light
+      # Walks through the app. That test comes with the screens.
+      - name: Take the App Store pictures
+        if: (github.event_name == 'pull_request' || inputs.simulator) && hashFiles('integration_test/pictures_test.dart') != ''
+        run: tool/take_pictures.sh "$DEVICE" out/pictures
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || inputs.simulator) }}
+        with:
+          name: pictures
+          path: out/pictures
+          if-no-files-found: ignore
