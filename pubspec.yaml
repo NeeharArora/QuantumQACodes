@@ -1,0 +1,40 @@
+name: color_qr
+description: "Quantum-safe signed codes and high-capacity color codes, fully offline."
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.4
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.14.0
+  mldsa_native: ^1.1.0
+  qr: ^4.0.1
+  flutter_secure_storage: ^11.2.0
+  image: ^4.15.1
+  image_picker: ^1.2.4
+  share_plus: ^13.3.1
+  path_provider: ^2.1.7
+  gal: ^3.0.2
+  url_launcher: ^6.3.3
+  cupertino_ui: ^1.1.8
+  flutter_zxing: ^4.2.0
+  crypto: ^3.0.8
+  camera: ^0.12.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+
+dependency_overrides:
+  # mldsa_native and flutter_zxing ask for different versions of these build tools.
+  # This set builds both. Newer native_toolchain_c needs a code_assets that objective_c can't use.
+  hooks: ^2.0.2
+  native_toolchain_c: 0.19.2
+  code_assets: ^1.2.1
